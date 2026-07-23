@@ -1,0 +1,206 @@
+---
+title: "Products API: List, Create, Edit, Delete"
+sidebarTitle: "Products"
+description: "CRUD endpoints for managing the restaurant product catalog, including listing by category and admin-only create, update, and delete operations."
+---
+
+The Products API provides full lifecycle management for menu items. Waitstaff can retrieve products filtered by category slug to populate order forms, while administrators can create new items, update prices or icons, and remove products that are no longer offered. All endpoints require an active PHP session; write operations are further restricted to accounts with `rol_id = 1` (Admin).
+
+## List Products
+
+<Note>
+  Available to any authenticated user. Returns only active products (`activo = 1`) matching the given category slug.
+</Note>
+
+**`GET /public/api/listarProductos.php`**
+
+Returns the list of active products belonging to the specified category. Passing `categoria=mesas` always returns an empty array because the `mesas` category is used solely for table-charge line items and contains no orderable products.
+
+### Query Parameters
+
+<ParamField query="categoria" type="string" required>
+  The URL slug of the category to filter by (e.g. `cafes`, `bebidas`, `comidas`). Use `categoria=mesas` to intentionally receive an empty product list.
+</ParamField>
+
+### Response
+
+```json
+{
+  "status": "OK",
+  "data": [
+    {
+      "id": 1,
+      "nombre": "Espresso",
+      "precio": 1800.00,
+      "icono": "fa-mug-hot"
+    }
+  ]
+}
+```
+
+<ResponseField name="status" type="string">
+  Always `"OK"` on success.
+</ResponseField>
+<ResponseField name="data" type="array">
+  Array of product objects matching the requested category.
+</ResponseField>
+<ResponseField name="data[].id" type="integer">
+  Unique product identifier.
+</ResponseField>
+<ResponseField name="data[].nombre" type="string">
+  Display name of the product.
+</ResponseField>
+<ResponseField name="data[].precio" type="number">
+  Unit price in the local currency (decimal).
+</ResponseField>
+<ResponseField name="data[].icono" type="string">
+  Font Awesome icon class used to represent this product in the UI (e.g. `fa-mug-hot`).
+</ResponseField>
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  'http://localhost:8080/public/api/listarProductos.php?categoria=cafes'
+```
+
+---
+
+## Create Product
+
+<Warning>
+  Requires `rol_id = 1` (Admin). Non-admin sessions are rejected before any data is written.
+</Warning>
+
+**`POST /public/api/nuevoProducto.php`**
+
+Creates a new product and associates it with a category. On success the browser is redirected to the admin products view. Validation errors are written to the PHP session so the form page can display them without losing user input.
+
+### Request Parameters
+
+<ParamField body="categoria_id" type="integer" required>
+  Database ID of the category this product belongs to.
+</ParamField>
+<ParamField body="nombre" type="string" required>
+  Display name for the product.
+</ParamField>
+<ParamField body="precio" type="number" required>
+  Unit price. Accepts integer or decimal values (e.g. `1800` or `1800.50`).
+</ParamField>
+<ParamField body="icono" type="string">
+  Font Awesome icon class. Defaults to `fa-mug-hot` when omitted.
+</ParamField>
+<ParamField body="activo" type="integer">
+  Checkbox value — `1` to make the product visible to staff, `0` (or omit) to create it as inactive.
+</ParamField>
+
+### Responses
+
+| Outcome | Redirect |
+|---|---|
+| Success | `views/admin/productos.php?created=1` |
+| Validation failure | Back to form; errors in `$_SESSION["nuevo_producto_errors"]` |
+
+<Tip>
+  Read `$_SESSION["nuevo_producto_errors"]` in your form view to surface field-level messages (e.g. missing name, invalid price) without a separate API call.
+</Tip>
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  -X POST \
+  -F 'categoria_id=2' \
+  -F 'nombre=Cappuccino' \
+  -F 'precio=2200' \
+  -F 'icono=fa-mug-hot' \
+  -F 'activo=1' \
+  'http://localhost:8080/public/api/nuevoProducto.php'
+```
+
+---
+
+## Edit Product
+
+<Warning>
+  Requires `rol_id = 1` (Admin).
+</Warning>
+
+**`POST /public/api/editarProducto.php`**
+
+Updates an existing product record. You must supply the product `id`; all other fields overwrite the stored values, so include every field you wish to keep unchanged.
+
+### Request Parameters
+
+<ParamField body="id" type="integer" required>
+  ID of the product to update.
+</ParamField>
+<ParamField body="categoria_id" type="integer">
+  New category assignment for this product.
+</ParamField>
+<ParamField body="nombre" type="string">
+  Updated product name.
+</ParamField>
+<ParamField body="precio" type="number">
+  Updated unit price.
+</ParamField>
+<ParamField body="icono" type="string">
+  Updated Font Awesome icon class.
+</ParamField>
+<ParamField body="activo" type="integer">
+  `1` to mark active, `0` to deactivate (hides from order forms).
+</ParamField>
+
+### Responses
+
+| Outcome | Redirect |
+|---|---|
+| Success | `views/admin/productos.php?updated=1` |
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  -X POST \
+  -F 'id=1' \
+  -F 'categoria_id=2' \
+  -F 'nombre=Espresso Doble' \
+  -F 'precio=2500' \
+  -F 'icono=fa-mug-hot' \
+  -F 'activo=1' \
+  'http://localhost:8080/public/api/editarProducto.php'
+```
+
+---
+
+## Delete Product
+
+<Warning>
+  Requires `rol_id = 1` (Admin). Products referenced by existing order line items cannot be deleted due to foreign-key constraints.
+</Warning>
+
+**`POST /public/api/eliminarProducto.php`**
+
+Permanently removes a product from the catalog. If the product is referenced by any order detail record, the database foreign-key constraint prevents deletion and the endpoint redirects with an error message.
+
+### Request Parameters
+
+<ParamField body="id" type="integer" required>
+  ID of the product to delete.
+</ParamField>
+
+### Responses
+
+| Outcome | Redirect |
+|---|---|
+| Success | `views/admin/productos.php?deleted=1` |
+| FK constraint or other error | `views/admin/productos.php?error=<message>` |
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  -X POST \
+  -F 'id=1' \
+  'http://localhost:8080/public/api/eliminarProducto.php'
+```

@@ -1,0 +1,124 @@
+---
+title: "Authentication and Session Management"
+sidebarTitle: "Authentication"
+description: "How La Comanda handles login, PHP session lifecycle, active session monitoring, password reset via email, and secure logout."
+---
+
+La Comanda uses PHP native sessions for authentication. When a user logs in successfully, their identity and role are written into `$_SESSION` and used on every subsequent request to verify both identity and permissions. There are no JWTs or API tokens — all protected views rely on the session cookie that PHP sets automatically.
+
+## Login Flow
+
+<Steps>
+  <Step title="User submits credentials">
+    The login form at `views/login.php` sends a `POST` request to `/public/api/loginController.php` with the user's `email` and `password`.
+  </Step>
+  <Step title="Credential validation">
+    `loginController.php` looks up the submitted email in the `usuarios` table. If no matching record is found, or if the account has `activo = 0`, the login is rejected with an error message.
+  </Step>
+  <Step title="Password verification">
+    The stored password hash is checked using `password_verify()` against the bcrypt hash stored at registration. Plain-text passwords are never stored.
+  </Step>
+  <Step title="Session initialised">
+    On success, `session_start()` is called (if not already active) and the following keys are written into `$_SESSION`. The `SesionesActivas::registrar()` method is also called to record the new session in the active sessions log.
+  </Step>
+  <Step title="Role-based redirect">
+    The controller redirects the user to the dashboard appropriate for their role:
+
+    | rol\_id | Destination |
+    |---|---|
+    | 1 (Admin) | `views/admin/admin.php` |
+    | 2 (Waiter) | `views/index.php` |
+    | 3 (Kitchen) | `views/cocina.php` |
+    | 4 (Barista) | `views/barista.php` |
+  </Step>
+</Steps>
+
+## Session Data
+
+After a successful login the following variables are available in `$_SESSION` for the duration of the session:
+
+| Variable | Type | Description |
+|---|---|---|
+| `$_SESSION["usuario_id"]` | int | Primary key of the authenticated user |
+| `$_SESSION["nombre"]` | string | User's first name |
+| `$_SESSION["apellido"]` | string | User's last name |
+| `$_SESSION["email"]` | string | User's email address |
+| `$_SESSION["rol_id"]` | int | Role identifier (1–4) used by `verificarRol()` |
+
+These values are read by `middleware/roles.php` and by any view that needs to display the current user's name or personalise its content.
+
+## Session Activity Tracking
+
+La Comanda tracks which users are currently online through the `SesionesActivas` class. Session data is persisted in a flat JSON file (`sesiones_activas.json`) rather than the database, keeping the overhead minimal.
+
+<Tabs>
+  <Tab title="registrar()">
+    Called immediately after a successful login. Writes a new entry to `sesiones_activas.json` containing:
+
+    - `session_id` — the PHP session ID
+    - `usuario_id`, `nombre`, `email`, `rol_id` — copied from the authenticated user
+    - `login_at` — ISO-8601 timestamp of when the session started
+    - `ultima_actividad` — timestamp updated on every subsequent request
+    - `ip` — client IP address
+    - `user_agent` — browser/client string
+    - `pagina_actual` — the URL of the page last visited
+  </Tab>
+  <Tab title="tocarSesionActual()">
+    Called by the `auth.php` middleware on **every authenticated page request**. Updates `ultima_actividad` and `pagina_actual` for the current session ID, keeping the entry fresh so the admin's session monitor reflects real-time activity.
+  </Tab>
+  <Tab title="listarActivas()">
+    ```php
+    SesionesActivas::listarActivas($ttlSegundos = 1800)
+    ```
+
+    Returns all sessions whose `ultima_actividad` falls within the last `$ttlSegundos` seconds (default 1800 — 30 minutes). This method powers the `/public/api/usuariosConectados.php` endpoint consumed by the admin dashboard's live session viewer.
+  </Tab>
+  <Tab title="cerrarSesionActual()">
+    Called during logout. Removes the current session entry from `sesiones_activas.json` and appends it to `sesiones_historial.json` for audit purposes before the PHP session is destroyed.
+  </Tab>
+</Tabs>
+
+<Note>
+  The 30-minute TTL (1800 seconds) only governs which sessions appear as "active" in the admin's session viewer. It does not terminate the PHP session itself — actual session expiry is controlled by `session.gc_maxlifetime` in your server's `php.ini`.
+</Note>
+
+## Password Reset
+
+La Comanda provides a token-based password reset flow delivered over email via Mailtrap SMTP.
+
+<Steps>
+  <Step title="Request a reset link">
+    The user visits `views/forgotPassword.php` and submits their email address. The form posts to `/public/api/forgotPassword.php`.
+  </Step>
+  <Step title="Token generation">
+    The API generates a cryptographically random 32-byte token using `random_bytes(32)`. The **SHA-256 hash** of that token is stored in the `password_resets` table alongside the user's ID and a 60-minute expiry timestamp. The raw (unhashed) token is embedded in the reset link sent to the user.
+  </Step>
+  <Step title="Email delivery">
+    The reset link (`/views/resetPassword.php?token=...`) is sent to the user's registered email address via Mailtrap SMTP. The response returned to the browser is always the same generic message regardless of whether the email exists — this prevents email enumeration attacks.
+  </Step>
+  <Step title="Set new password">
+    The user clicks the link and lands on `views/resetPassword.php`. The application hashes the URL token with SHA-256, looks it up in `password_resets`, and confirms it has not expired. The user then sets a new password, which is stored as a fresh `password_hash(PASSWORD_DEFAULT)` bcrypt hash.
+  </Step>
+</Steps>
+
+**Token limits:** A maximum of 3 active reset tokens are allowed per user at any time. When a new token is requested and the limit is reached, the oldest token is invalidated automatically.
+
+<Tip>
+  To enable password reset emails, set the following variables in your `.env` file:
+
+  ```env
+  MAILTRAP_SMTP_USERNAME=your_mailtrap_username
+  MAILTRAP_SMTP_PASSWORD=your_mailtrap_password
+  MAILTRAP_ENABLED=true
+  ```
+</Tip>
+
+## Logout
+
+Logout is triggered by a `POST` request to `/public/api/logout.php`. The endpoint:
+
+1. Calls `SesionesActivas::cerrarSesionActual()` to move the session record to the history log.
+2. Calls `session_destroy()` to invalidate the PHP session and clear all `$_SESSION` data.
+3. Redirects the browser to `views/login.php`.
+
+Using a `POST` request for logout prevents the action from being triggered accidentally by link prefetching or browser history navigation.

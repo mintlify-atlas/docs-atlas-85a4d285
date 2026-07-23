@@ -1,0 +1,162 @@
+---
+title: "La Comanda Internal API Reference"
+sidebarTitle: "Overview"
+description: "Reference for La Comanda's internal PHP/MySQL API endpoints: session-based auth, JSON responses, role enforcement, and all available endpoint groups."
+---
+
+La Comanda exposes a set of internal PHP API endpoints used exclusively by its own frontend views and AJAX calls. This is **not** a public REST API — there are no bearer tokens or API keys. Access is controlled entirely through PHP sessions established via the login form, and every protected endpoint validates that the caller holds an active, authenticated session before processing any request.
+
+## Authentication Model
+
+All protected endpoints require an active PHP session. A session is established when a user logs in through the `views/login.php` form; PHP sets a `PHPSESSID` cookie that the browser sends automatically on every subsequent request.
+
+<Note>
+  The `PHPSESSID` cookie must be present on all API requests. If the session is
+  missing or expired, the server issues an HTTP redirect to `views/login.php`
+  rather than returning a 401 JSON response.
+</Note>
+
+Two middleware files gate access to every protected endpoint:
+
+| Middleware | File | What it does |
+|---|---|---|
+| Session guard | `middleware/auth.php` | Starts the session, checks `$_SESSION['usuario_id']`, touches the active-session timestamp via `SesionesActivas::tocarSesionActual()`, and redirects unauthenticated callers to the login page |
+| Role guard | `middleware/roles.php` | Reads `$_SESSION['rol_id']` and calls `verificarRol(array $rolesPermitidos)`. Role `1` (Admin) is always allowed through; other roles must be listed explicitly |
+
+**Role IDs used throughout the API:**
+
+| rol_id | Role name |
+|---|---|
+| `1` | Administrador |
+| `2` | Mesero |
+| `3` | Cocina |
+| `4` | Barista |
+
+## Response Format
+
+Every endpoint sets `Content-Type: application/json; charset=UTF-8`. Response bodies follow one of two conventions depending on the endpoint family:
+
+**Standard envelope (`status` key)**
+```json
+{ "status": "OK" }
+{ "status": "ERROR", "message": "Descripción del error" }
+```
+
+**Newer read endpoints (`ok` key)**
+```json
+{ "ok": true, "ordenes": [ ... ] }
+{ "ok": false, "message": "Descripción del error" }
+```
+
+Some endpoints (notably `marcarEntrega` and several admin form controllers) respond with an **HTTP redirect** instead of JSON. These are noted explicitly in their endpoint pages.
+
+**HTTP status codes used across the API:**
+
+| Code | Meaning |
+|---|---|
+| `200 OK` | Request processed successfully |
+| `400 Bad Request` | Missing or invalid request parameters |
+| `403 Forbidden` | Active session exists but role is not permitted |
+| `405 Method Not Allowed` | Wrong HTTP verb used |
+| `500 Internal Server Error` | Unhandled server-side exception |
+
+<Warning>
+  Role-enforcement failures do **not** return 403 JSON — they redirect to
+  `views/accesoRestringido.php`. Only programmatic checks inside controllers
+  return 403 JSON payloads.
+</Warning>
+
+## All Endpoints
+
+<CardGroup cols={2}>
+  <Card title="Authentication" icon="key" href="/api/auth">
+    **POST** `logout.php` — destroy session and redirect to login
+
+    **POST** `forgotPassword.php` — send password reset email via Mailtrap
+  </Card>
+  <Card title="Orders" icon="receipt" href="/api/orders">
+    **POST** `guardarOrden.php` — create a new order
+
+    **GET** `obtenerOrdenes.php` — list kitchen orders
+
+    **POST** `entregarOrden.php` — mark table order as delivered
+
+    **POST** `marcarEntrega.php` — mark full order delivered (kitchen flow)
+
+    **GET** `ordenesAdminData.php` — full order history with stats
+
+    **POST** `adminCambiarEstadoOrden.php` — admin force-change order status
+  </Card>
+  <Card title="Products" icon="utensils">
+    **GET** `listarProductos.php` — list products by category slug
+
+    **POST** `nuevoProducto.php` — create a product
+
+    **POST** `editarProducto.php` — update an existing product
+
+    **POST** `eliminarProducto.php` — soft-delete a product
+  </Card>
+  <Card title="Categories" icon="folder">
+    **POST** `nuevaCategoria.php` — create a category
+
+    **POST** `editarCategoria.php` — update a category
+
+    **POST** `eliminarCategoria.php` — delete a category
+  </Card>
+  <Card title="Users" icon="users">
+    **POST** `nuevoUsuario.php` — create a system user
+
+    **POST** `editarUsuario.php` — update a user
+
+    **POST** `eliminarUsuario.php` — deactivate a user
+
+    **GET** `usuariosConectados.php` — list currently active sessions
+  </Card>
+  <Card title="Tables" icon="table">
+    **GET** `estadoMesas.php` — current order state per table for calling user
+
+    **GET / POST / DELETE** `layoutMesas.php` — read or persist the visual floor-plan layout
+  </Card>
+  <Card title="Kitchen & Barista" icon="fire-burner">
+    **GET** `obtenerOrdenes.php` — kitchen order feed (non-barista items)
+
+    **POST** `cocinaAccion.php` — advance kitchen order (preparacion / lista)
+
+    **POST** `baristaAccion.php` — advance barista order (preparacion / lista)
+
+    **GET** `baristaEstado.php` — barista panel (pendientes + listas)
+  </Card>
+  <Card title="Password Reset" icon="lock-open">
+    **POST** `forgotPassword.php` — request a password reset link by email
+  </Card>
+</CardGroup>
+
+## Role Requirements Summary
+
+| Endpoint | Method | Minimum Roles Required |
+|---|---|---|
+| `logout.php` | POST | Any authenticated session |
+| `forgotPassword.php` | POST | None (public) |
+| `guardarOrden.php` | POST | Admin (1), Mesero (2) |
+| `obtenerOrdenes.php` | GET | Admin (1), Cocina (3) |
+| `entregarOrden.php` | POST | Admin (1), Mesero (2) |
+| `marcarEntrega.php` | POST | Admin (1), Cocina (3) |
+| `ordenesAdminData.php` | GET | Admin (1) only |
+| `adminCambiarEstadoOrden.php` | POST | Admin (1) only |
+| `listarProductos.php` | GET | Any authenticated session |
+| `nuevoProducto.php` | POST | Admin (1) only |
+| `editarProducto.php` | POST | Admin (1) only |
+| `eliminarProducto.php` | POST | Admin (1) only |
+| `nuevaCategoria.php` | POST | Admin (1) only |
+| `editarCategoria.php` | POST | Admin (1) only |
+| `eliminarCategoria.php` | POST | Admin (1) only |
+| `nuevoUsuario.php` | POST | Admin (1) only |
+| `editarUsuario.php` | POST | Admin (1) only |
+| `eliminarUsuario.php` | POST | Admin (1) only |
+| `usuariosConectados.php` | GET | Admin (1) only |
+| `estadoMesas.php` | GET | Any authenticated session |
+| `layoutMesas.php` | GET | Any authenticated session |
+| `layoutMesas.php` | POST / DELETE | Admin (1) only |
+| `cocinaAccion.php` | POST | Admin (1), Cocina (3) |
+| `baristaAccion.php` | POST | Admin (1), Barista (4) |
+| `baristaEstado.php` | GET | Admin (1), Barista (4) |

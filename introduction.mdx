@@ -1,0 +1,76 @@
+---
+title: "La Comanda: Restaurant Order Management System"
+sidebarTitle: "Introduction"
+description: "La Comanda is a web-based order management system for restaurants and cafés, streamlining order routing, role-based access, and table management."
+---
+
+La Comanda is a web-based order management platform built for restaurants and cafés that need a reliable, structured workflow from table to kitchen. It replaces paper tickets and verbal handoffs with a digital system where waiters submit orders, and each item is automatically routed to the right station — kitchen for food, barista for drinks — based on product category. Built on PHP 8.2, MySQL 8, and Apache, and packaged as a Docker Compose stack, La Comanda is designed to be straightforward to deploy, easy to manage, and practical for day-to-day service operations.
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="Role-Based Access" icon="users">
+    Four distinct roles — Admin, Waiter, Kitchen, and Barista — each with a tailored interface and permissions scoped to their station's responsibilities.
+  </Card>
+  <Card title="Smart Order Routing" icon="arrow-right-arrow-left">
+    Order items are automatically dispatched to the correct station based on category slug: food items go to the kitchen, and items with café or beverage slugs route to the barista.
+  </Card>
+  <Card title="Table Map with Drag-and-Drop" icon="table-layout">
+    Admins can design the dining room layout visually, placing and repositioning tables on an interactive floor map with drag-and-drop controls.
+  </Card>
+  <Card title="Product Catalog Management" icon="book-open">
+    Manage your full menu from the admin panel — add products, assign categories, set prices, and control availability without touching the database directly.
+  </Card>
+  <Card title="Active Session Monitoring" icon="eye">
+    Admins can view active user sessions in real time, giving visibility into who is logged in and operating the system at any given moment.
+  </Card>
+  <Card title="Docker-First Deployment" icon="docker">
+    The entire stack — Apache, PHP 8.2, and MySQL 8 — runs inside Docker containers, ensuring consistent environments from local development through to production.
+  </Card>
+</CardGroup>
+
+## System Architecture
+
+La Comanda follows a classic **MVC (Model-View-Controller)** structure, keeping business logic, data access, and presentation cleanly separated.
+
+- **Controllers** handle incoming HTTP requests, coordinate business logic, and return responses. Each feature area (orders, products, users, tables) has its own controller class.
+- **Models** encapsulate all database interactions using PDO, mapping database rows to PHP objects and enforcing data integrity at the application layer.
+- **Views** are PHP-rendered HTML templates, organized by role so each user type sees only the interface relevant to their station.
+- **`public/api/` endpoints** expose lightweight JSON APIs consumed by the front-end for asynchronous updates — for example, polling order status on the kitchen and barista displays.
+
+The application stack:
+
+| Layer | Technology |
+|---|---|
+| Language & Runtime | PHP 8.2 |
+| Web Server | Apache (via `php:8.2-apache` Docker image) |
+| Database | MySQL 8 |
+| Containerization | Docker Compose |
+
+Apache routes all requests through a `.htaccess` rewrite rule to the front controller, and the database schema is seeded automatically on first container startup via an initialization SQL script mounted into the MySQL container.
+
+## Default Test Accounts
+
+La Comanda ships with four pre-seeded accounts for testing each role immediately after setup.
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | admin@proyecto.com | Admin123! |
+| Waiter | mesero@proyecto.com | Mesero123! |
+| Kitchen | cocina@proyecto.com | Cocina123! |
+| Barista | barista@lacomanda.com | Barista123! |
+
+<Warning>
+  Change all default passwords before deploying to production.
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run La Comanda locally in under five minutes using Docker Compose.
+  </Card>
+  <Card title="Roles Overview" icon="id-badge" href="/guide/roles-overview">
+    Learn what each role can see and do, and how permissions are enforced across the system.
+  </Card>
+</CardGroup>

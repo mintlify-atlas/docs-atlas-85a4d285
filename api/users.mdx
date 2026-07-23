@@ -1,0 +1,162 @@
+---
+title: "Users API: Create, Edit, and Delete Staff"
+sidebarTitle: "Users"
+description: "Admin-only endpoints for managing restaurant staff accounts, including creating new users, updating credentials and roles, and removing accounts safely."
+---
+
+The Users API lets administrators manage the staff accounts that access La Comanda. Each account is assigned a `rol_id` that controls which views and API endpoints the user can reach. Passwords are stored exclusively as bcrypt hashes — plain-text credentials are never persisted. All three endpoints require an active session with `rol_id = 1` (Admin).
+
+## Role Reference
+
+| `rol_id` | Role Name | Access Level |
+|---|---|---|
+| 1 | Admin | Full access to all endpoints and views |
+| 2 | Mesero | Order creation and table management |
+| 3 | Cocina | Kitchen queue views and actions |
+| 4 | Barista | Barista queue views and actions |
+
+---
+
+## Create User
+
+**`POST /public/api/nuevoUsuario.php`**
+
+Creates a new staff account. The password is hashed with PHP's `PASSWORD_DEFAULT` algorithm (bcrypt) before storage — the plain-text value is never written to the database. Validation errors are stored in the session so the form page can re-display them without an additional round trip.
+
+### Request Parameters
+
+<ParamField body="nombre" type="string" required>
+  Staff member's first name.
+</ParamField>
+<ParamField body="apellido" type="string" required>
+  Staff member's last name.
+</ParamField>
+<ParamField body="email" type="string" required>
+  Email address. Must be unique across all user accounts and will be used as the login credential.
+</ParamField>
+<ParamField body="password" type="string" required>
+  Account password. Minimum 8 characters.
+</ParamField>
+<ParamField body="password2" type="string" required>
+  Password confirmation. Must be identical to `password`.
+</ParamField>
+<ParamField body="rol_id" type="integer" required>
+  Role to assign. Must be one of `1`, `2`, `3`, or `4`. See [Role Reference](#role-reference) above.
+</ParamField>
+
+### Responses
+
+| Outcome | Redirect |
+|---|---|
+| Success | `views/admin/usuarios.php?created=1` |
+| Validation failure | Back to form; errors in `$_SESSION["nuevo_usuario_errors"]` |
+
+<Tip>
+  The `nuevo_usuario_errors` session key holds an associative array keyed by field name (e.g. `email`, `password`). Read it in your form template to highlight the specific fields that failed.
+</Tip>
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  -X POST \
+  -F 'nombre=Maria' \
+  -F 'apellido=Lopez' \
+  -F 'email=maria.lopez@example.com' \
+  -F 'password=S3curePass!' \
+  -F 'password2=S3curePass!' \
+  -F 'rol_id=2' \
+  'http://localhost:8080/public/api/nuevoUsuario.php'
+```
+
+---
+
+## Edit User
+
+**`POST /public/api/editarUsuario.php`**
+
+Updates an existing staff account. To leave the password unchanged, omit the `password` and `password2` fields entirely or send empty strings — the endpoint will skip the password update step in that case. If a new password is provided it must be at least 8 characters and match `password2`.
+
+### Request Parameters
+
+<ParamField body="id" type="integer" required>
+  ID of the user account to update.
+</ParamField>
+<ParamField body="nombre" type="string">
+  Updated first name.
+</ParamField>
+<ParamField body="apellido" type="string">
+  Updated last name.
+</ParamField>
+<ParamField body="email" type="string">
+  Updated email address. Must remain unique.
+</ParamField>
+<ParamField body="rol_id" type="integer">
+  Updated role assignment (`1`–`4`).
+</ParamField>
+<ParamField body="password" type="string">
+  New password. Minimum 8 characters. Leave empty to keep the existing password.
+</ParamField>
+<ParamField body="password2" type="string">
+  New password confirmation. Must match `password` when a new password is being set.
+</ParamField>
+
+### Responses
+
+| Outcome | Redirect |
+|---|---|
+| Success | `views/admin/usuarios.php?success=usuario_actualizado` |
+
+<Note>
+  Changing a user's `rol_id` takes effect immediately on their **next** page load. Their current session retains the old role until they navigate to a new view.
+</Note>
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  -X POST \
+  -F 'id=5' \
+  -F 'nombre=Maria' \
+  -F 'apellido=Garcia' \
+  -F 'email=maria.garcia@example.com' \
+  -F 'rol_id=3' \
+  'http://localhost:8080/public/api/editarUsuario.php'
+```
+
+---
+
+## Delete User
+
+**`POST /public/api/eliminarUsuario.php`**
+
+Permanently removes a staff account. Two hard safety rules apply regardless of caller permissions: the root admin account (`id = 1`) can never be deleted, and no user can delete their own account.
+
+<Warning>
+  Deletion is permanent. There is no soft-delete or archive mechanism — the record is removed from the database immediately. Ensure any historical order data that references this user is handled before deleting the account.
+</Warning>
+
+### Request Parameters
+
+<ParamField body="id" type="integer" required>
+  ID of the user account to delete.
+</ParamField>
+
+### Responses
+
+| Outcome | Redirect |
+|---|---|
+| Success | `views/admin/usuarios.php?deleted=1` |
+| Attempted deletion of root admin (`id=1`) | `views/admin/usuarios.php?error=root_delete` |
+| Attempted self-deletion | `views/admin/usuarios.php?error=self_delete` |
+| Invalid or missing ID | `views/admin/usuarios.php?error=bad_id` |
+| Database deletion failure | `views/admin/usuarios.php?error=delete_failed` |
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  -X POST \
+  -F 'id=5' \
+  'http://localhost:8080/public/api/eliminarUsuario.php'
+```

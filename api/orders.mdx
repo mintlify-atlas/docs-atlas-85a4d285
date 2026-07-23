@@ -1,0 +1,452 @@
+---
+title: "Orders API: Create, Track, and Deliver"
+sidebarTitle: "Orders"
+description: "All order-related endpoints: create orders from the product catalog, poll kitchen status, mark deliveries, and admin overrides for order state management."
+---
+
+The Orders API covers the full lifecycle of a dining order in La Comanda — from the moment a waiter submits items at the table through kitchen preparation, service delivery, and the final admin-level audit trail. Each endpoint enforces role-based access so that only the appropriate staff can perform each action.
+
+<Note>
+  All endpoints in this section require an active PHP session cookie
+  (`PHPSESSID`). Missing or expired sessions receive an HTTP redirect to
+  `views/login.php` instead of a JSON error response.
+</Note>
+
+---
+
+## POST /public/api/guardarOrden.php
+
+Creates a new order, resolves each product name against the catalog, splits items into kitchen and barista sub-orders, and persists everything to MySQL via `OrdenesSync::guardarEnBase()`.
+
+**Method:** `POST`
+**Auth:** `rol_id` IN (`1` Admin, `2` Mesero)
+**Content-Type:** `application/json`
+
+### Request Body
+
+Send the body as a JSON object.
+
+<ParamField body="mesa" type="string" required>
+  The table number as a string (e.g. `"3"`). Must be castable to an integer
+  greater than zero; `"0"` or non-numeric values return `400`.
+</ParamField>
+
+<ParamField body="items" type="string" required>
+  Newline-separated list of items, each in the format `"Product Name x Quantity"`.
+  Example:
+
+  ```
+  Cappuccino x 2\nTarta de queso x 1
+  ```
+
+  Each product name is looked up in the `productos` table. An unrecognized name
+  returns `400`.
+</ParamField>
+
+<ParamField body="notas" type="string">
+  Free-text notes for the kitchen or barista. Optional; defaults to an empty
+  string if omitted.
+</ParamField>
+
+### Response
+
+<ResponseField name="status" type="string">
+  `"OK"` on success.
+</ResponseField>
+<ResponseField name="numero" type="integer">
+  The auto-assigned order number (`numero_orden`) for the new order. Use this
+  value to reference the order in subsequent calls.
+</ResponseField>
+
+```json
+{ "status": "OK", "numero": 42 }
+```
+
+**Error responses:**
+
+| HTTP Status | Condition |
+|---|---|
+| `400 Bad Request` | Request body is not valid JSON |
+| `400 Bad Request` | `mesa` is `0` or non-numeric |
+| `400 Bad Request` | `items` is empty after normalization |
+| `400 Bad Request` | A product name in `items` is not found in the catalog |
+| `500 Internal Server Error` | Database exception during insert |
+
+### Example
+
+<CodeGroup>
+```bash curl
+curl -X POST http://localhost:8080/public/api/guardarOrden.php \
+  -H "Content-Type: application/json" \
+  -H "Cookie: PHPSESSID=<your-session-id>" \
+  -d '{
+    "mesa": "3",
+    "items": "Cappuccino x 2\nTarta de queso x 1",
+    "notas": "Sin azúcar en los cafés"
+  }'
+```
+
+```json Request body
+{
+  "mesa": "3",
+  "items": "Cappuccino x 2\nTarta de queso x 1",
+  "notas": "Sin azúcar en los cafés"
+}
+```
+</CodeGroup>
+
+**Success:**
+```json
+{ "status": "OK", "numero": 42 }
+```
+
+**Invalid table:**
+```json
+{ "status": "ERROR", "message": "Mesa inválida" }
+```
+
+**Empty items:**
+```json
+{ "status": "ERROR", "message": "La orden no tiene productos" }
+```
+
+---
+
+## GET /public/api/obtenerOrdenes.php
+
+Returns all active kitchen orders — items that belong to non-barista categories and have not yet reached `estado_item = 'entregado'`. This endpoint powers the live kitchen display.
+
+**Method:** `GET`
+**Auth:** `rol_id` IN (`1` Admin, `3` Cocina)
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+<ResponseField name="ordenes" type="array">
+  Array of order objects, each containing:
+
+  - `id_orden` (integer) — internal database ID
+  - `numero` (integer) — human-readable order number shown on kitchen tickets
+  - `mesa` (string) — table number
+  - `items` (array) — line items with product name, quantity, and `estado_item`
+  - `estado` (string) — aggregate order status: `pendiente`, `en_preparacion`, or `listo`
+</ResponseField>
+
+```json
+{
+  "ok": true,
+  "ordenes": [
+    {
+      "id_orden": 5,
+      "numero": 42,
+      "mesa": "3",
+      "items": [
+        { "nombre": "Tarta de queso", "cantidad": 1, "estado_item": "pendiente" }
+      ],
+      "estado": "pendiente"
+    }
+  ]
+}
+```
+
+**Error response (`500`):**
+```json
+{ "ok": false, "message": "..." }
+```
+
+### Example
+
+```bash
+curl http://localhost:8080/public/api/obtenerOrdenes.php \
+  -H "Cookie: PHPSESSID=<your-session-id>"
+```
+
+---
+
+## POST /public/api/entregarOrden.php
+
+Marks the active sub-order for a given table and preparation area as delivered. Used by waiters to confirm that food or drinks have reached the table, freeing the table for new orders when both areas are delivered.
+
+**Method:** `POST`
+**Auth:** `rol_id` IN (`1` Admin, `2` Mesero)
+**Content-Type:** `application/x-www-form-urlencoded`
+
+### Request Parameters
+
+<ParamField body="mesa" type="integer" required>
+  The table number. Must be greater than zero; missing or zero values return
+  `400`.
+</ParamField>
+
+<ParamField body="area" type="string">
+  The preparation area for the sub-order: `"cocina"` or `"barista"`. When
+  omitted, the delivery applies to all areas for the table.
+</ParamField>
+
+### Response
+
+<ResponseField name="status" type="string">
+  `"OK"` on success.
+</ResponseField>
+<ResponseField name="message" type="string">
+  Confirmation message: `"Sub-orden entregada correctamente"`.
+</ResponseField>
+<ResponseField name="mesa" type="string">
+  The table number echoed back as a string.
+</ResponseField>
+<ResponseField name="area" type="string">
+  The area echoed back (`"cocina"`, `"barista"`, or empty string).
+</ResponseField>
+
+```json
+{
+  "status": "OK",
+  "message": "Sub-orden entregada correctamente",
+  "mesa": "3",
+  "area": "cocina"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Condition |
+|---|---|
+| `400 Bad Request` | `mesa` is missing or zero |
+| `400 Bad Request` | No active order found for the given table / area |
+| `405 Method Not Allowed` | Request method is not `POST` |
+
+### Example
+
+```bash
+curl -X POST http://localhost:8080/public/api/entregarOrden.php \
+  -H "Cookie: PHPSESSID=<your-session-id>" \
+  -d 'mesa=3&area=cocina'
+```
+
+---
+
+## POST /public/api/marcarEntrega.php
+
+Marks an entire order as `entregada` and frees the associated table. Called from the kitchen view when the kitchen confirms that an order is fully complete. On success (and on most error conditions), the server issues an HTTP redirect to `views/cocina.php`.
+
+**Method:** `POST`
+**Auth:** `rol_id` IN (`1` Admin, `3` Cocina)
+**Content-Type:** `application/x-www-form-urlencoded`
+
+### Request Parameters
+
+<ParamField body="numero" type="integer" required>
+  The order number (`numero_orden`) to mark as delivered. Values ≤ 0 result in
+  a redirect to `views/cocina.php` without processing.
+</ParamField>
+
+### Response
+
+This endpoint **does not return JSON**. All outcomes redirect to `views/cocina.php`:
+
+```
+HTTP/1.1 302 Found
+Location: {BASE_URL}views/cocina.php
+```
+
+<Warning>
+  Because the response is always an HTTP redirect, this endpoint is not suitable
+  for AJAX/`fetch()` calls that expect a JSON body. Use
+  `adminCambiarEstadoOrden.php` for programmatic state changes from JavaScript.
+</Warning>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8080/public/api/marcarEntrega.php \
+  -H "Cookie: PHPSESSID=<your-session-id>" \
+  -d 'numero=42' \
+  -L
+```
+
+---
+
+## GET /public/api/ordenesAdminData.php
+
+Returns the complete order history for the admin panel, with each order's items, per-area sub-order statuses, computed aggregate status, and aggregated sales statistics.
+
+**Method:** `GET`
+**Auth:** `rol_id` = `1` (Admin only)
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+<ResponseField name="stats" type="object">
+  Aggregated statistics across all returned orders:
+
+  - `total_ordenes` (integer) — total number of orders
+  - `entregadas` (integer) — orders with `estado_normalizado = "entregada"`
+  - `pendientes` (integer) — orders still in `pendiente` state
+  - `en_proceso` (integer) — orders in `en_proceso` or `lista` state
+  - `total_vendido` (float) — sum of all order totals
+</ResponseField>
+<ResponseField name="ordenes" type="array">
+  Array of order objects sorted by `numero_orden` descending, each containing:
+
+  - `id_mostrado` (integer) — the `numero_orden` shown in the UI
+  - `mesa` (string) — table number
+  - `usuario_nombre` (string) — full name of the waiter who placed the order
+  - `total` (float) — order total in local currency
+  - `fecha_formateada` (string) — display date/time (`DD/MM/YYYY hh:mm AM/PM`), derived from `fecha_entrega` → `fecha_lista` → `fecha_creacion`
+  - `notas` (string) — order notes, or `"Sin notas"` if empty
+  - `items_detalle` (array) — each line item with `nombre`, `cantidad`, `precio_unitario`, `subtotal`, `estado_item`, `area`
+  - `estado_normalizado` (string) — calculated from all item states: `pendiente`, `en_proceso`, `lista`, or `entregada`
+  - `estado_subordenes` (object) — separate `cocina` and `barista` status strings using the same normalization logic
+</ResponseField>
+
+```json
+{
+  "ok": true,
+  "stats": {
+    "total_ordenes": 18,
+    "entregadas": 14,
+    "pendientes": 2,
+    "en_proceso": 2,
+    "total_vendido": 342.50
+  },
+  "ordenes": [
+    {
+      "id_mostrado": 42,
+      "mesa": "3",
+      "usuario_nombre": "Ana García",
+      "total": 21.50,
+      "fecha_formateada": "25/06/2025 02:30 PM",
+      "notas": "Sin azúcar",
+      "items_detalle": [
+        {
+          "nombre": "Cappuccino",
+          "cantidad": 2,
+          "precio_unitario": 4.50,
+          "subtotal": 9.00,
+          "estado_item": "entregado",
+          "area": "barista"
+        }
+      ],
+      "estado_normalizado": "entregada",
+      "estado_subordenes": {
+        "cocina": "entregada",
+        "barista": "entregada"
+      }
+    }
+  ]
+}
+```
+
+**Status normalization logic:**
+
+| Item states | `estado_normalizado` |
+|---|---|
+| All items `entregado` | `entregada` |
+| All items `listo` or `entregado` | `lista` |
+| At least one item `en_preparacion` | `en_proceso` |
+| Everything else | `pendiente` |
+
+### Example
+
+```bash
+curl http://localhost:8080/public/api/ordenesAdminData.php \
+  -H "Cookie: PHPSESSID=<your-session-id>"
+```
+
+---
+
+## POST /public/api/adminCambiarEstadoOrden.php
+
+Admin-only override that forces all items in a given preparation area of an order to a specific status. Useful for correcting stuck orders or testing the UI without waiting for kitchen actions.
+
+**Method:** `POST`
+**Auth:** `rol_id` = `1` (Admin only)
+**Content-Type:** `application/x-www-form-urlencoded`
+
+### Request Parameters
+
+<ParamField body="numero" type="integer" required>
+  The order number (`numero_orden`) to update.
+</ParamField>
+
+<ParamField body="estado" type="string" required>
+  The target order status. Must be one of the values in the first column of the
+  mapping table below.
+</ParamField>
+
+<ParamField body="area" type="string" required>
+  The preparation area whose items will be updated: `"cocina"` or `"barista"`.
+  Items in the other area are not affected.
+</ParamField>
+
+**Status mapping** (request `estado` → `detalle_orden.estado_item`):
+
+| `estado` (request) | `estado_item` (stored) |
+|---|---|
+| `pendiente` | `pendiente` |
+| `en_proceso` | `en_preparacion` |
+| `lista` | `listo` |
+| `entregada` | `entregado` |
+
+<Tip>
+  When `estado` is `en_proceso`, `lista`, or `entregada`, the endpoint also
+  backfills the corresponding timestamp column (`fecha_inicio_preparacion`,
+  `fecha_lista`, `fecha_entrega`) with `COALESCE(current, NOW())` — so the
+  first time a status is set, the timestamp is recorded; subsequent overrides
+  to the same status do not overwrite it.
+</Tip>
+
+### Response
+
+<ResponseField name="status" type="string">
+  `"OK"` when the update was committed successfully.
+</ResponseField>
+
+```json
+{ "status": "OK" }
+```
+
+**Error responses:**
+
+| HTTP Status | Condition |
+|---|---|
+| `400 Bad Request` | `numero`, `estado`, or `area` is missing |
+| `400 Bad Request` | `estado` is not one of the four valid values |
+| `400 Bad Request` | `area` is not `"cocina"` or `"barista"` |
+| `405 Method Not Allowed` | Request method is not `POST` |
+| `500 Internal Server Error` | Database error (transaction rolled back) |
+
+### Example
+
+<CodeGroup>
+```bash curl — advance to en_proceso
+curl -X POST http://localhost:8080/public/api/adminCambiarEstadoOrden.php \
+  -H "Cookie: PHPSESSID=<your-session-id>" \
+  -d 'numero=42&estado=en_proceso&area=cocina'
+```
+
+```bash curl — force deliver barista items
+curl -X POST http://localhost:8080/public/api/adminCambiarEstadoOrden.php \
+  -H "Cookie: PHPSESSID=<your-session-id>" \
+  -d 'numero=42&estado=entregada&area=barista'
+```
+</CodeGroup>
+
+**Success:**
+```json
+{ "status": "OK" }
+```
+
+**Invalid estado:**
+```json
+{ "status": "ERROR", "message": "Estado no válido" }
+```
+
+**Incomplete payload:**
+```json
+{ "status": "ERROR", "message": "Datos incompletos" }
+```

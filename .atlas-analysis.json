@@ -1,0 +1,148 @@
+{
+  "projectType": "saas",
+  "projectName": "La Comanda",
+  "projectDescription": "A web-based restaurant and café order management system built with PHP, MySQL, and Docker that supports multiple roles including admin, waiter, kitchen, and barista.",
+  "theme": "almond",
+  "primaryColor": "#e0717f",
+  "lightColor": "#f2af92",
+  "darkColor": "#1c63ec",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Getting Started",
+        "groups": [
+          {
+            "group": "Introduction",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/environment-variables",
+              "configuration/database"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/docker",
+              "deployment/railway"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "User Guide",
+        "groups": [
+          {
+            "group": "Roles & Access",
+            "pages": [
+              "guide/roles-overview",
+              "guide/authentication"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "guide/orders",
+              "guide/tables",
+              "guide/kitchen-barista"
+            ]
+          },
+          {
+            "group": "Administration",
+            "pages": [
+              "guide/admin-dashboard",
+              "guide/managing-users",
+              "guide/managing-products",
+              "guide/managing-categories"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview"
+            ]
+          },
+          {
+            "group": "Authentication",
+            "pages": [
+              "api/auth"
+            ]
+          },
+          {
+            "group": "Orders",
+            "pages": [
+              "api/orders"
+            ]
+          },
+          {
+            "group": "Products & Categories",
+            "pages": [
+              "api/products",
+              "api/categories"
+            ]
+          },
+          {
+            "group": "Users & Sessions",
+            "pages": [
+              "api/users",
+              "api/sessions"
+            ]
+          },
+          {
+            "group": "Tables & Kitchen",
+            "pages": [
+              "api/tables",
+              "api/kitchen-barista"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Role-based access control (Admin, Waiter, Kitchen, Barista)",
+    "Real-time order management with kitchen and barista routing by category",
+    "Table layout management with drag-and-drop seating map",
+    "Product and category catalog with CRUD operations",
+    "Active session tracking and user presence monitoring",
+    "Password reset flow via Mailtrap email integration",
+    "Fully containerized with Docker Compose (Apache + PHP 8.2 + MySQL 8)",
+    "Railway.app deployment support"
+  ],
+  "publicApiSurface": [
+    "POST /public/api/guardarOrden.php — create a new order",
+    "GET /public/api/obtenerOrdenes.php — list orders for kitchen/barista",
+    "POST /public/api/cocinaAccion.php — update kitchen item state",
+    "POST /public/api/baristaAccion.php — update barista item state",
+    "GET /public/api/baristaEstado.php — get pending barista orders",
+    "POST /public/api/entregarOrden.php — mark order as delivered",
+    "POST /public/api/marcarEntrega.php — mark individual item delivered",
+    "GET /public/api/estadoMesas.php — get table statuses",
+    "GET /public/api/layoutMesas.php — get/save table layout config",
+    "GET /public/api/listarProductos.php — list active products",
+    "POST /public/api/nuevoProducto.php — create product",
+    "POST /public/api/editarProducto.php — update product",
+    "POST /public/api/eliminarProducto.php — delete product",
+    "POST /public/api/nuevaCategoria.php — create category",
+    "POST /public/api/editarCategoria.php — update category",
+    "POST /public/api/eliminarCategoria.php — delete category",
+    "POST /public/api/nuevoUsuario.php — create user",
+    "POST /public/api/editarUsuario.php — update user",
+    "POST /public/api/eliminarUsuario.php — delete user",
+    "GET /public/api/usuariosConectados.php — list active sessions",
+    "POST /public/api/forgotPassword.php — request password reset",
+    "POST /public/api/logout.php — log out current user",
+    "GET /public/api/ordenesAdminData.php — admin order history",
+    "POST /public/api/adminCambiarEstadoOrden.php — admin override order state"
+  ]
+}

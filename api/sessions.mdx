@@ -1,0 +1,117 @@
+---
+title: "Sessions API: Monitor Active User Sessions"
+sidebarTitle: "Sessions"
+description: "Admin-only endpoint that returns all users active in the last 30 minutes, with device, page, IP, and activity-status fields for real-time staff monitoring."
+---
+
+The Sessions API gives administrators a live view of who is currently logged in to La Comanda. Rather than querying MySQL, the system persists session state to flat JSON files managed by the session controller. This approach keeps session tracking lightweight and avoids adding database load during high-activity service periods. Sessions that have been inactive for more than 30 minutes are automatically pruned the next time the active-sessions list is read.
+
+## Get Connected Users
+
+**`GET /public/api/usuariosConectados.php`**
+
+Returns an array of session objects representing every user who has been active within the last 30 minutes. Only accessible to accounts with `rol_id = 1` (Admin).
+
+### Response Fields
+
+<ResponseField name="usuario_id" type="integer">
+  The user's database ID, matching the `id` column in the `usuarios` table.
+</ResponseField>
+<ResponseField name="nombre" type="string">
+  The user's full name (first and last name concatenated).
+</ResponseField>
+<ResponseField name="email" type="string">
+  The user's registered email address.
+</ResponseField>
+<ResponseField name="rol" type="string">
+  Human-readable role name: `Admin`, `Mesero`, `Cocina`, or `Barista`.
+</ResponseField>
+<ResponseField name="login_at" type="string">
+  Timestamp of the user's most recent login, formatted as `DD/MM/YYYY HH:MM AM/PM`.
+</ResponseField>
+<ResponseField name="ultima_actividad" type="string">
+  Timestamp of the user's most recent page request, used to compute the activity status label.
+</ResponseField>
+<ResponseField name="dispositivo" type="string">
+  Detected device category and browser string, e.g. `"Desktop / Chrome"` or `"Mobile / Safari"`.
+</ResponseField>
+<ResponseField name="pagina_actual" type="string">
+  Full URL of the last page the user navigated to, updated on every authenticated request.
+</ResponseField>
+<ResponseField name="ip" type="string">
+  IP address from which the user's session originated.
+</ResponseField>
+<ResponseField name="logout_at" type="string">
+  Timestamp of the user's last explicit logout, or the string `"Sin logout registrado"` if the user has never clicked the logout button.
+</ResponseField>
+<ResponseField name="estado_label" type="string">
+  Human-readable activity label based on time since `ultima_actividad`. See [Activity Status Thresholds](#activity-status-thresholds).
+</ResponseField>
+<ResponseField name="estado_class" type="string">
+  Bootstrap CSS utility classes applied to the status badge in the admin dashboard (e.g. `"badge bg-success"`, `"badge bg-warning text-dark"`).
+</ResponseField>
+
+### Example Response
+
+```json
+[
+  {
+    "usuario_id": 3,
+    "nombre": "Carlos Mendoza",
+    "email": "carlos@example.com",
+    "rol": "Mesero",
+    "login_at": "15/06/2025 08:30 AM",
+    "ultima_actividad": "15/06/2025 08:47 AM",
+    "dispositivo": "Desktop / Chrome",
+    "pagina_actual": "http://localhost:8080/views/mesero/nueva_orden.php",
+    "ip": "192.168.1.42",
+    "logout_at": "Sin logout registrado",
+    "estado_label": "Activo ahora",
+    "estado_class": "badge bg-success"
+  }
+]
+```
+
+### Example Request
+
+```bash
+curl -b 'PHPSESSID=...' \
+  'http://localhost:8080/public/api/usuariosConectados.php'
+```
+
+---
+
+## Activity Status Thresholds
+
+The `estado_label` and `estado_class` fields are computed at read time by comparing `ultima_actividad` against the current server clock.
+
+| Label | Condition | Bootstrap Class |
+|---|---|---|
+| `Activo ahora` | Last activity ≤ 120 seconds ago | `badge bg-success` |
+| `Inactivo reciente` | Last activity 121 – 600 seconds ago | `badge bg-warning text-dark` |
+| `Inactivo` | Last activity > 600 seconds ago | `badge bg-secondary` |
+
+<Note>
+  Sessions with last activity older than 1 800 seconds (30 minutes) are not returned by this endpoint at all — they are pruned from the active-sessions store before the response is built.
+</Note>
+
+---
+
+## Session Storage
+
+Sessions are persisted to JSON files on the server filesystem, not in MySQL. This keeps the database schema simple and avoids locking issues during simultaneous order activity.
+
+| File | Purpose |
+|---|---|
+| `controller/sesiones_activas.json` | Canonical store of currently active sessions. Keyed by PHP session ID. |
+| `controller/sesiones_historial.json` | Append-only log of all historical sessions including logged-out and pruned entries. |
+
+**Pruning behaviour:** Each time `listarActivas()` is called (which happens on every request to `usuariosConectados.php`), any entry whose `ultima_actividad` is more than **1 800 seconds** in the past is removed from `sesiones_activas.json` and written to `sesiones_historial.json`.
+
+<Warning>
+  If the web server process does not have write permission to the `controller/` directory, session tracking will silently fail. Verify that the directory is writable by the PHP user after deployment.
+</Warning>
+
+<Tip>
+  `sesiones_historial.json` can grow large on busy systems. Consider adding a scheduled task (cron) to archive or truncate entries older than your retention window.
+</Tip>

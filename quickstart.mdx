@@ -1,47 +1,147 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "Get Started with La Comanda in 5 Minutes"
+sidebarTitle: "Quickstart"
+description: "Spin up La Comanda locally with Docker Compose — clone the repo, configure your .env file, and have the full stack running in minutes."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
+La Comanda is packaged as a Docker Compose application, which means you can run the complete stack — Apache, PHP 8.2, and MySQL 8 — on your local machine without installing any of those dependencies directly. All you need is Docker Desktop and Git. From a fresh clone to a working login screen takes about five minutes (plus image download time on first run).
 
 ## Prerequisites
 
-Before you begin, you must have:
+Before you begin, make sure you have the following installed:
 
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
+<CardGroup cols={2}>
+  <Card title="Docker Desktop" icon="docker" href="https://www.docker.com/products/docker-desktop/">
+    Provides the Docker Engine and the `docker compose` CLI. Required to build and run the application containers.
+  </Card>
+  <Card title="Git" icon="code-branch">
+    Used to clone the La Comanda repository to your local machine.
+  </Card>
+</CardGroup>
 
-## Get started
+Verify both tools are available before proceeding:
+
+```bash
+docker --version
+docker compose version
+```
+
+You should see version output for both commands. Docker Desktop must be running before you execute any `docker compose` commands.
+
+## Setup
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+  <Step title="Clone the Repository">
+    Clone the La Comanda repository from GitHub and navigate into the project directory:
 
     ```bash
-    npm install your-package
+    git clone https://github.com/JAQA20/LaComanda.git
+    cd LaComanda
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+
+  <Step title="Create the Environment File">
+    Copy the example environment file to create your local `.env`:
 
     ```bash
-    your-cli init
+    cp .env.example .env
     ```
+
+    The default `.env` values are configured to work with the Docker Compose setup out of the box. Open the file to review or adjust them:
+
+    ```ini
+    APP_ENV=development
+    APP_URL=http://localhost:8080
+    BASE_URL=/
+    DB_HOST=db
+    DB_PORT=3306
+    DB_NAME=la_comanda
+    DB_USER=lacomanda_user
+    DB_PASSWORD=ClaveSegura123
+    MYSQL_ROOT_PASSWORD=rootpassword
+    ```
+
+    <Tip>
+      `DB_HOST=db` refers to the MySQL service name defined in `docker-compose.yml` — Docker's internal DNS resolves it automatically. Do not change this to `localhost` when running inside containers.
+    </Tip>
   </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+
+  <Step title="Start the Containers">
+    Build the images and start all services with a single command:
 
     ```bash
-    your-cli start
+    docker compose up --build
     ```
+
+    Docker will:
+    1. Pull the `php:8.2-apache` and `mysql:8` base images (first run only)
+    2. Build the application image with all PHP dependencies
+    3. Start the MySQL container and run the initialization SQL script to seed the database schema and default accounts
+    4. Start the Apache/PHP container and bind it to port `8080`
+
+    <Note>
+      The first run may take a few minutes while Docker downloads the base images and builds the application layer. Subsequent starts (without `--build`) are much faster.
+    </Note>
+
+    Wait until you see MySQL log output indicating the server is ready — for example, `ready for connections` — before opening the app.
+  </Step>
+
+  <Step title="Open the App">
+    Navigate to [http://localhost:8080](http://localhost:8080) in your browser. You will be presented with the La Comanda login screen.
+
+    Log in with the default admin account to explore the full system:
+
+    | Field | Value |
+    |---|---|
+    | Email | admin@proyecto.com |
+    | Password | Admin123! |
+
+    <Warning>
+      These are shared test credentials seeded for development. Replace all default passwords before exposing the application to a network or deploying to production.
+    </Warning>
   </Step>
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+## Useful Docker Commands
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
-</Tip>
+Use these commands to manage the running stack during development:
+
+| Command | Description |
+|---|---|
+| `docker compose up` | Start all containers (without rebuilding images) |
+| `docker compose up --build` | Rebuild images and start all containers |
+| `docker compose down` | Stop and remove containers, but preserve the database volume |
+| `docker compose down -v && docker compose up --build` | Completely reset the database and rebuild from scratch |
+| `docker exec -it la-comanda-db mysql -u root -p` | Open an interactive MySQL shell inside the database container |
+
+```bash
+# Start (fast, no rebuild)
+docker compose up
+
+# Rebuild after code or config changes
+docker compose up --build
+
+# Stop everything
+docker compose down
+
+# Wipe the database and start fresh
+docker compose down -v && docker compose up --build
+
+# Access the MySQL shell
+docker exec -it la-comanda-db mysql -u root -p
+```
+
+<Note>
+  MySQL is exposed on host port **3307** (not 3306) to avoid conflicts with any local MySQL installation you may already have running. Connect external tools like TablePlus or DBeaver to `127.0.0.1:3307`.
+</Note>
+
+## What's Next
+
+<CardGroup cols={2}>
+  <Card title="Roles Overview" icon="id-badge" href="/guide/roles-overview">
+    Understand the four user roles — Admin, Waiter, Kitchen, and Barista — and how permissions and views differ for each.
+  </Card>
+  <Card title="Environment Variables" icon="sliders" href="/configuration/environment-variables">
+    Full reference for every `.env` variable, including database settings, app URL configuration, and environment modes.
+  </Card>
+</CardGroup>

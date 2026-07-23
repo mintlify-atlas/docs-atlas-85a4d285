@@ -1,0 +1,141 @@
+---
+title: "Deploy La Comanda to Railway"
+sidebarTitle: "Railway"
+description: "Host La Comanda on Railway.app with automatic Dockerfile builds, a managed MySQL service, and dynamic port configuration via start.sh."
+---
+
+[Railway.app](https://railway.app) is a cloud platform that can host La Comanda with zero infrastructure management. Railway detects the project's `Dockerfile` automatically, builds the image on every push to your connected GitHub repository, and injects the runtime `$PORT` variable that La Comanda's `start.sh` script uses to configure Apache — no manual server setup required.
+
+## Prerequisites
+
+Before deploying, make sure you have:
+
+- A free or paid [Railway account](https://railway.app)
+- Your La Comanda source code pushed to a **GitHub repository**
+- *(Optional)* The [Railway CLI](https://docs.railway.app/develop/cli) installed for managing environment variables and running one-off commands from the terminal
+
+## Deployment Steps
+
+<Steps>
+
+### Connect Your Repository
+
+1. Log in to [Railway](https://railway.app) and click **New Project**.
+2. Select **Deploy from GitHub repo** and authorise Railway to access your GitHub account.
+3. Choose the repository that contains your La Comanda source code.
+4. Railway will detect the `Dockerfile` at the repo root and queue an initial build.
+
+### Add a MySQL Service
+
+1. Inside your Railway project, click **+ New** and choose **Database → MySQL**.
+2. Railway provisions a MySQL 8.0 instance and exposes connection variables automatically.
+3. Open the MySQL service's **Variables** tab and note the values for `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD` — you will map these to La Comanda's expected variable names in the next step.
+
+### Set Environment Variables
+
+Navigate to your web service's **Variables** tab and add every variable listed in `.env.example`. Pay close attention to the database connection variables, which must point to the Railway MySQL service rather than the local `db` container:
+
+| Variable | Value |
+|----------|-------|
+| `DB_HOST` | Internal Railway MySQL hostname (copy from MySQL service variables) |
+| `DB_PORT` | `3306` (Railway internal port) |
+| `DB_NAME` | Your Railway MySQL database name |
+| `DB_USER` | Your Railway MySQL username |
+| `DB_PASSWORD` | Your Railway MySQL password |
+| `APP_URL` | Your Railway public URL, e.g. `https://yourapp.up.railway.app` |
+| `BASE_URL` | `/` |
+| `APP_ENV` | `production` |
+
+<Warning>
+  Never use the seeded test passwords in production. Update all user passwords
+  in the database and in your Railway environment variables after deployment.
+</Warning>
+
+### Deploy
+
+Once environment variables are saved, Railway triggers a new build (or you can click **Deploy** manually). The build process:
+
+1. Builds the Docker image from your `Dockerfile`.
+2. Starts the container using `railway/start.sh` as the entrypoint.
+3. `start.sh` reads the `$PORT` variable injected by Railway, writes the correct `Listen` directive into Apache's configuration, and starts `apache2-foreground`.
+
+Your app will be live at the Railway-generated URL within a few minutes.
+
+### Import the Schema
+
+The Railway MySQL service starts empty — you need to load the schema manually:
+
+**Option A — Railway CLI:**
+```bash
+# Forward the Railway MySQL port to your local machine
+railway connect mysql
+
+# In another terminal, import the schema
+mysql -h 127.0.0.1 -P <local-port> -u <user> -p <database> < db/la_comanda.sql
+```
+
+**Option B — MySQL client with public URL:**
+```bash
+mysql -h <RAILWAY_MYSQL_HOST> -P <RAILWAY_MYSQL_PORT> \
+  -u <DB_USER> -p <DB_NAME> < db/la_comanda.sql
+```
+
+**Option C — Database GUI** (TablePlus, DBeaver, etc.): use the connection details from the Railway MySQL service variables to connect, then run or import `db/la_comanda.sql`.
+
+</Steps>
+
+## Environment Variables for Railway
+
+The table below highlights the key differences between your local `.env` and the values required on Railway:
+
+| Variable | Local value | Railway value |
+|----------|-------------|---------------|
+| `DB_HOST` | `db` (Docker service name) | Internal Railway MySQL hostname |
+| `DB_PORT` | `3306` | `3306` (internal) |
+| `PORT` | *(not set — defaults to 80)* | **Injected automatically by Railway — do not set manually** |
+| `APP_URL` | `http://localhost:8080` | `https://yourapp.up.railway.app` |
+| `BASE_URL` | `/` | `/` |
+| `APP_ENV` | `local` | `production` |
+
+<Note>
+  The `railway.json` file sets `restartPolicyType` to `ON_FAILURE` with
+  `maxRetries: 10`, so Railway will automatically attempt to restart the
+  container if it crashes during startup or runtime.
+</Note>
+
+## How Port Configuration Works
+
+Railway dynamically assigns a port to each deployment and passes it as the `$PORT` environment variable. La Comanda handles this through `railway/start.sh`:
+
+```bash
+# railway/start.sh (simplified flow)
+
+# Read $PORT from the environment, default to 80 if not set
+PORT="${PORT:-80}"
+
+# Update Apache's Listen directive
+sed -i "s/Listen 80/Listen ${PORT}/" /etc/apache2/ports.conf
+
+# Update the VirtualHost port in the default site config
+sed -i "s/<VirtualHost \*:80>/<VirtualHost *:${PORT}>/" \
+  /etc/apache2/sites-available/000-default.conf
+
+# Disable threaded MPMs, enable prefork (required for mod_php)
+a2dismod mpm_event mpm_worker || true
+a2enmod mpm_prefork
+
+# Start Apache in the foreground (keeps the container alive)
+apache2-foreground
+```
+
+This approach means the same Docker image works in both environments without modification:
+
+| Environment | `$PORT` value | Apache listens on |
+|-------------|--------------|-------------------|
+| Local Docker Compose | *(unset — defaults to 80)* | `80` (mapped to host `8080`) |
+| Railway | Injected dynamically (e.g. `8080`, `3000`) | Whatever Railway assigns |
+
+<Tip>
+  If you ever need to verify the active Apache configuration inside a running
+  Railway container, use the Railway CLI: `railway run apache2ctl -S`
+</Tip>
